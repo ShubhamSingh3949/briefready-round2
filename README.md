@@ -26,11 +26,11 @@ Copy `.env.example` to `.env.local` for local development (never commit `.env.lo
 
 ```bash
 GEMINI_API_KEY=your_gemini_api_key_here
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.8-flash
 ```
 
 - `GEMINI_API_KEY` (required): Used strictly on the server inside `app/api/review/route.ts` / `lib/gemini.ts`. Never exposed to the browser or prefixed with `NEXT_PUBLIC_`.
-- `GEMINI_MODEL` (optional): Defaults to `gemini-2.5-flash`. If your Gemini API project uses a different Flash model (for example `gemini-2.0-flash`), set `GEMINI_MODEL` accordingly.
+- `GEMINI_MODEL` (optional): Defaults to `gemini-3.8-flash`. If your Gemini API project uses a different Flash model (for example `gemini-3.5-flash` or `gemini-3.5-flash-lite`), set `GEMINI_MODEL` accordingly.
 
 ## Local Setup & Run
 

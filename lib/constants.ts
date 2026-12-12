@@ -1,5 +1,5 @@
 export const MAX_REQUEST_CHARS = 12_000;
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
 
 export const CATEGORY_LABELS: Record<string, string> = {
   deliverable: "Deliverable",

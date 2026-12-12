@@ -100,7 +100,7 @@ test("Prompt-injection text is kept strictly as data and unverified claims are b
         },
       ],
     },
-    "gemini-2.5-flash",
+    "gemini-3.8-flash",
   );
 
   assert.equal(result.findings[0].status, "confirmed");
