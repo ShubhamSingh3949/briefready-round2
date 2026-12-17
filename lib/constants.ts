@@ -1,5 +1,8 @@
 export const MAX_REQUEST_CHARS = 12_000;
 export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash";
+export const DEFAULT_FALLBACK_GEMINI_MODEL = "gemini-3.1-flash-lite";
+export const PRIMARY_ATTEMPT_TIMEOUT_MS = 22_000;
+export const FALLBACK_ATTEMPT_TIMEOUT_MS = 28_000;
 
 export const CATEGORY_LABELS: Record<string, string> = {
   deliverable: "Deliverable",

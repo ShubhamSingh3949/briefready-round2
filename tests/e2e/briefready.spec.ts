@@ -297,7 +297,7 @@ test.describe("BriefReady Round 3 E2E, Export, Reliability & Accessibility", () 
       page.getByRole("button", { name: "Review", exact: true }),
     ).toBeDisabled();
 
-    // 3. Duplicate submission guard during slow API call + API 502 error + Retry
+    // 3. Duplicate submission guard during slow API call + 429 + 503 + NDJSON stream + Retry
     let apiCalls = 0;
     let releaseFirstRequest: (() => void) | null = null;
     await page.route("**/api/review", async (route) => {
@@ -307,13 +307,41 @@ test.describe("BriefReady Round 3 E2E, Export, Reliability & Accessibility", () 
           releaseFirstRequest = resolve;
         });
         await route.fulfill({
-          status: 502,
+          status: 429,
           contentType: "application/json",
           body: JSON.stringify({
-            errorCode: "MALFORMED_MODEL_OUTPUT",
-            message: "Gemini returned invalid JSON.",
+            errorCode: "UPSTREAM_ERROR",
+            message:
+              "Gemini API rate limit or quota reached. Your request has been preserved—wait a moment and retry.",
             retryable: true,
           }),
+        });
+        return;
+      }
+      if (apiCalls === 2) {
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            errorCode: "UPSTREAM_ERROR",
+            message:
+              "Gemini is temporarily experiencing high demand. Your request has been preserved. Please retry.",
+            retryable: true,
+          }),
+        });
+        return;
+      }
+      if (apiCalls === 3) {
+        // Test NDJSON stream interrupted before final result
+        await route.fulfill({
+          status: 200,
+          contentType: "application/x-ndjson",
+          body:
+            JSON.stringify({
+              type: "progress",
+              stage: "validated",
+              message: "Request validated. Connecting to Google Gemini...",
+            }) + "\n",
         });
         return;
       }
@@ -329,10 +357,19 @@ test.describe("BriefReady Round 3 E2E, Export, Reliability & Accessibility", () 
     await loadingBtn.dispatchEvent("click");
     expect(apiCalls).toBe(1);
     releaseFirstRequest!();
-    await expect(errorAlert).toContainText("Review failed");
-    expect(apiCalls).toBe(1);
+    await expect(errorAlert).toContainText("rate limit");
+    // Input preserved on error
+    await expect(page.locator("#client-request-input")).toHaveValue(/coffee roasters/);
 
-    // 4. Retry triggers network disconnect error cleanly without infinite loading
+    // Retry 1 -> 503 high demand
+    await page.getByRole("button", { name: "Retry review" }).click();
+    await expect(errorAlert).toContainText("high demand");
+
+    // Retry 2 -> interrupted NDJSON stream
+    await page.getByRole("button", { name: "Retry review" }).click();
+    await expect(errorAlert).toContainText("ended before analysis completed");
+
+    // Retry 3 -> network disconnect error cleanly without infinite loading
     await page.getByRole("button", { name: "Retry review" }).click();
     await expect(errorAlert).toContainText("Network error");
     await expect(page.getByRole("button", { name: "Review", exact: true })).toBeEnabled();

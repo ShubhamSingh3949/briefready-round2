@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { POST } from "../app/api/review/route";
+import { mapReviewError, POST } from "../app/api/review/route";
 import { MAX_REQUEST_CHARS } from "../lib/constants";
+import { GeminiTimeoutError, MalformedModelOutputError } from "../lib/gemini";
 import { processGeminiReview } from "../lib/review-processor";
 
 test("POST /api/review returns 400 INVALID_REQUEST on malformed JSON body", async () => {
@@ -106,4 +107,24 @@ test("Prompt-injection text is kept strictly as data and unverified claims are b
   assert.equal(result.findings[0].status, "confirmed");
   assert.equal(result.findings[1].status, "unclear");
   assert.equal(result.brief.constraintsAndBudget, "To be confirmed");
+});
+
+test("mapReviewError maps 400, 401, 403, 429, 500, 502, 503, 504, timeout, and malformed JSON safely", () => {
+  const t = mapReviewError(new GeminiTimeoutError("timed out"), "gemini-3.8-flash");
+  assert.equal(t.status, 504);
+  assert.equal(t.body.errorCode, "TIMEOUT");
+  assert.ok(t.body.message.includes("preserved"));
+
+  const m = mapReviewError(new MalformedModelOutputError("bad json"), "gemini-3.8-flash");
+  assert.equal(m.status, 502);
+  assert.equal(m.body.errorCode, "MALFORMED_MODEL_OUTPUT");
+
+  assert.equal(mapReviewError({ status: 400 }, "gemini-3.8-flash").status, 400);
+  assert.equal(mapReviewError({ status: 401 }, "gemini-3.8-flash").body.retryable, false);
+  assert.equal(mapReviewError({ status: 403 }, "gemini-3.8-flash").body.retryable, false);
+  assert.equal(mapReviewError({ status: 429 }, "gemini-3.8-flash").status, 429);
+  assert.equal(mapReviewError({ status: 500 }, "gemini-3.8-flash").status, 502);
+  assert.equal(mapReviewError({ status: 502 }, "gemini-3.8-flash").status, 502);
+  assert.equal(mapReviewError({ status: 503 }, "gemini-3.8-flash").status, 503);
+  assert.equal(mapReviewError({ status: 504 }, "gemini-3.8-flash").status, 504);
 });

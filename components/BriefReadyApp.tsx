@@ -27,6 +27,7 @@ import type {
   Finding,
   ReviewErrorResponse,
   ReviewResult,
+  ReviewStreamEvent,
 } from "@/lib/types";
 import { BriefDraftPanel } from "./BriefDraftPanel";
 import { ChecklistPanel } from "./ChecklistPanel";
@@ -40,7 +41,56 @@ import { QuestionsPanel } from "./QuestionsPanel";
 type ActiveTab = "findings" | "brief" | "checklist" | "questions";
 
 const TAB_ORDER: ActiveTab[] = ["findings", "brief", "checklist", "questions"];
-const CLIENT_TIMEOUT_MS = 120_000;
+const CLIENT_TIMEOUT_MS = 65_000;
+
+function mapNonJsonHttpError(status: number): ReviewErrorResponse {
+  if (status === 400) {
+    return {
+      errorCode: "INVALID_REQUEST",
+      message:
+        "The request could not be processed. Check your pasted text and try again.",
+      retryable: false,
+    };
+  }
+  if (status === 401 || status === 403) {
+    return {
+      errorCode: "UPSTREAM_ERROR",
+      message:
+        "Server credentials were rejected by the AI provider. Check server configuration.",
+      retryable: false,
+    };
+  }
+  if (status === 429) {
+    return {
+      errorCode: "UPSTREAM_ERROR",
+      message:
+        "Gemini API rate limit or quota reached. Your request has been preserved—wait a moment and retry.",
+      retryable: true,
+    };
+  }
+  if (status === 504) {
+    return {
+      errorCode: "TIMEOUT",
+      message:
+        "Gemini is taking longer than expected. Your request has been preserved. Please retry.",
+      retryable: true,
+    };
+  }
+  if (status === 503) {
+    return {
+      errorCode: "UPSTREAM_ERROR",
+      message:
+        "Gemini is temporarily busy or unavailable. Your request has been preserved. Please retry.",
+      retryable: true,
+    };
+  }
+  return {
+    errorCode: "UPSTREAM_ERROR",
+    message:
+      "The review server returned an unexpected error. Your request has been preserved. Please retry.",
+    retryable: true,
+  };
+}
 
 interface ActiveHighlightState {
   findingId: string;
@@ -60,6 +110,7 @@ export function BriefReadyApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("findings");
 
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState<string>("");
   const [error, setError] = useState<ReviewErrorResponse | null>(null);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -104,6 +155,7 @@ export function BriefReadyApp() {
     abortControllerRef.current?.abort();
     inFlightRef.current = false;
     setIsLoading(false);
+    setLoadingMessage("");
     setRequestText(demoText);
     setReviewedRequest(null);
     setReviewResult(null);
@@ -118,6 +170,7 @@ export function BriefReadyApp() {
     abortControllerRef.current?.abort();
     inFlightRef.current = false;
     setIsLoading(false);
+    setLoadingMessage("");
     setRequestText("");
     setReviewedRequest(null);
     setReviewResult(null);
@@ -161,6 +214,7 @@ export function BriefReadyApp() {
     }, CLIENT_TIMEOUT_MS);
 
     setIsLoading(true);
+    setLoadingMessage("Connecting to BriefReady review service...");
     setError(null);
     setFeedback(null);
     setActiveHighlight(null);
@@ -168,23 +222,106 @@ export function BriefReadyApp() {
     try {
       const response = await fetch("/api/review", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson, application/json",
+        },
         body: JSON.stringify({ requestText: normalized }),
         signal: controller.signal,
       });
 
+      const contentType = response.headers.get("content-type") ?? "";
+
+      if (contentType.includes("application/x-ndjson") && response.body) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let finalResult: ReviewResult | null = null;
+        let streamError: ReviewErrorResponse | null = null;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            let event: ReviewStreamEvent;
+            try {
+              event = JSON.parse(trimmed) as ReviewStreamEvent;
+            } catch {
+              streamError = {
+                errorCode: "MALFORMED_MODEL_OUTPUT",
+                message:
+                  "Received an unreadable progress event from the server. Your request has been preserved. Please retry.",
+                retryable: true,
+              };
+              break;
+            }
+
+            if (event.type === "progress") {
+              setLoadingMessage(event.message);
+            } else if (event.type === "result") {
+              finalResult = event.data;
+            } else if (event.type === "error") {
+              streamError = event.error;
+            }
+          }
+
+          if (streamError || finalResult) break;
+        }
+
+        const trailing = buffer.trim();
+        if (!streamError && !finalResult && trailing) {
+          try {
+            const event = JSON.parse(trailing) as ReviewStreamEvent;
+            if (event.type === "result") finalResult = event.data;
+            else if (event.type === "error") streamError = event.error;
+          } catch {
+            streamError = {
+              errorCode: "MALFORMED_MODEL_OUTPUT",
+              message:
+                "Review stream ended with incomplete data. Your request has been preserved. Please retry.",
+              retryable: true,
+            };
+          }
+        }
+
+        if (streamError) {
+          setError(streamError);
+          return;
+        }
+
+        if (!finalResult) {
+          setError({
+            errorCode: "UPSTREAM_ERROR",
+            message:
+              "The review stream ended before analysis completed. Your request has been preserved. Please retry.",
+            retryable: true,
+          });
+          return;
+        }
+
+        setReviewedRequest(normalized);
+        setReviewResult(finalResult);
+        setFindingsDirty(false);
+        setIsEditingInput(false);
+        setActiveTab("findings");
+        return;
+      }
+
+      // Standard JSON fallback (e.g., 400/503 validation errors or JSON responses)
       let payload: ReviewResult | ReviewErrorResponse;
       try {
         payload = (await response.json()) as
           | ReviewResult
           | ReviewErrorResponse;
       } catch {
-        setError({
-          errorCode: "MALFORMED_MODEL_OUTPUT",
-          message:
-            "Server returned an unreadable response. Please retry your review.",
-          retryable: true,
-        });
+        setError(mapNonJsonHttpError(response.status));
         return;
       }
 
@@ -192,11 +329,7 @@ export function BriefReadyApp() {
         const errPayload =
           "errorCode" in payload
             ? payload
-            : {
-                errorCode: "UPSTREAM_ERROR" as const,
-                message: "Unexpected error while reviewing the request.",
-                retryable: true,
-              };
+            : mapNonJsonHttpError(response.status);
         setError(errPayload);
         return;
       }
@@ -210,9 +343,9 @@ export function BriefReadyApp() {
       if (err instanceof DOMException && err.name === "AbortError") {
         if (timedOut) {
           setError({
-            errorCode: "UPSTREAM_ERROR",
+            errorCode: "TIMEOUT",
             message:
-              "The review request timed out after 120 seconds. Your text is preserved—please retry.",
+              "Gemini is taking longer than expected. Your request has been preserved. Please retry.",
             retryable: true,
           });
         }
@@ -222,7 +355,7 @@ export function BriefReadyApp() {
       setError({
         errorCode: "UPSTREAM_ERROR",
         message:
-          "Network error reaching the review server. Check your connection and retry.",
+          "Network error reaching the review server. Your request has been preserved—check your connection and retry.",
         retryable: true,
       });
     } finally {
@@ -230,6 +363,7 @@ export function BriefReadyApp() {
       inFlightRef.current = false;
       abortControllerRef.current = null;
       setIsLoading(false);
+      setLoadingMessage("");
     }
   };
 
@@ -440,10 +574,27 @@ export function BriefReadyApp() {
             </div>
           </aside>
 
-          {/* Screen-reader & visual status announcement for loading, export, and sync */}
-          <div aria-live="polite" className="sr-only">
-            {isLoading ? "Reviewing client request with Google Gemini." : ""}
-          </div>
+          {/* Real-time honest progress banner during active Review */}
+          {isLoading && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-3 text-xs text-teal-950 flex items-center gap-3"
+            >
+              <Loader2
+                className="w-4 h-4 animate-spin text-teal-700 shrink-0"
+                aria-hidden="true"
+              />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {loadingMessage || "Reviewing client request with Google Gemini..."}
+                </p>
+                <p className="text-slate-700">
+                  Your original text is preserved while BriefReady validates structured findings and exact source spans.
+                </p>
+              </div>
+            </div>
+          )}
 
           {feedback && (
             <div
@@ -481,7 +632,9 @@ export function BriefReadyApp() {
                       ? "Client request required"
                       : error.errorCode === "INPUT_TOO_LONG"
                         ? "Client request too long"
-                        : "Review failed"}
+                        : error.errorCode === "TIMEOUT"
+                          ? "Review timed out"
+                          : "Review failed"}
                 </p>
                 <p className="text-xs text-rose-900">{error.message}</p>
               </div>

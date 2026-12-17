@@ -81,6 +81,7 @@ export type ReviewErrorCode =
   | "INVALID_REQUEST"
   | "MISSING_API_KEY"
   | "MALFORMED_MODEL_OUTPUT"
+  | "TIMEOUT"
   | "UPSTREAM_ERROR";
 
 export interface ReviewErrorResponse {
@@ -88,3 +89,21 @@ export interface ReviewErrorResponse {
   message: string;
   retryable: boolean;
 }
+
+export type ReviewStreamEvent =
+  | {
+      type: "progress";
+      stage: "validated" | "connecting" | "receiving" | "fallback" | "verifying";
+      message: string;
+      model?: string;
+      charsReceived?: number;
+    }
+  | {
+      type: "result";
+      data: ReviewResult;
+    }
+  | {
+      type: "error";
+      status: number;
+      error: ReviewErrorResponse;
+    };
