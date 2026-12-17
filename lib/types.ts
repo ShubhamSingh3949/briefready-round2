@@ -11,6 +11,22 @@ export type FindingCategory =
 
 export type QuestionPriority = "high" | "medium" | "low";
 
+export type EvidenceMatchType =
+  | "exact"
+  | "whitespace_normalized"
+  | "unverified";
+
+export interface EvidenceSpan {
+  id: string;
+  quote: string;
+  matchedPassage: string | null;
+  start: number | null;
+  end: number | null;
+  verified: boolean;
+  matchType: EvidenceMatchType;
+  occurrenceCount: number;
+}
+
 export interface Finding {
   id: string;
   category: FindingCategory;
@@ -20,6 +36,7 @@ export interface Finding {
   quote: string | null;
   quoteVerified: boolean;
   quoteVerificationNote: string | null;
+  evidenceSpans: EvidenceSpan[];
   vaguePhrase: string | null;
   clarificationNeeded: string | null;
 }

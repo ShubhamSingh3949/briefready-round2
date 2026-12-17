@@ -86,7 +86,7 @@ export function QuestionsPanel({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-mono font-semibold text-slate-500">
+                  <span className="text-xs font-mono font-semibold text-slate-600">
                     Q{idx + 1}
                   </span>
                   <PriorityBadge priority={item.priority} />
@@ -121,7 +121,7 @@ export function QuestionsPanel({
                     type="button"
                     onClick={() => removeQuestion(item.id)}
                     aria-label={`Remove question ${idx + 1}`}
-                    className="rounded-md p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                    className="rounded-md p-1.5 text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -132,7 +132,7 @@ export function QuestionsPanel({
                 <div>
                   <label
                     htmlFor={`q-text-${item.id}`}
-                    className="block text-xs font-medium text-slate-500 mb-1"
+                    className="block text-xs font-medium text-slate-600 mb-1"
                   >
                     Question to client
                   </label>
@@ -151,7 +151,7 @@ export function QuestionsPanel({
                 <div>
                   <label
                     htmlFor={`q-reason-${item.id}`}
-                    className="block text-xs font-medium text-slate-500 mb-1"
+                    className="block text-xs font-medium text-slate-600 mb-1"
                   >
                     Why this matters
                   </label>

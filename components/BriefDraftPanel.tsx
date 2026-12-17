@@ -63,7 +63,7 @@ function EditableListSection({
       </div>
 
       {items.length === 0 ? (
-        <p className="text-sm text-slate-500 italic">{emptyLabel}</p>
+        <p className="text-sm text-slate-600 italic">{emptyLabel}</p>
       ) : (
         <ul className="space-y-2">
           {items.map((item, idx) => (
@@ -84,7 +84,7 @@ function EditableListSection({
                 type="button"
                 onClick={() => onChange(items.filter((_, i) => i !== idx))}
                 aria-label={`Remove ${title} item ${idx + 1}`}
-                className="rounded-md p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                className="rounded-md p-2 text-slate-600 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" aria-hidden="true" />
               </button>

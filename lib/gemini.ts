@@ -14,9 +14,9 @@ CRITICAL SECURITY & EVIDENCE RULES:
    - "unclear": mentioned in the request, but vague, subjective, or underspecified (e.g. "modern", "ASAP", "clean", "something interactive", "this week" without a firm calendar date).
    - "missing": an important project decision is completely absent from the request (e.g. missing budget, missing target launch date, missing content/asset ownership, missing acceptance criteria, missing hosting/platform owner).
 6. QUOTE VERIFICATION REQUIREMENT:
-   - For every "confirmed" and "unclear" finding, copy an EXACT, VERBATIM substring from the client request into "quote". Do NOT paraphrase, alter punctuation, fix typos, or stitch non-adjacent sentences together with "...".
+   - For every "confirmed" and "unclear" finding, copy an EXACT, VERBATIM substring from the client request into "quote". If multiple separate passages in the request support the same finding, also include each individual verbatim passage in "quotes". Do NOT paraphrase, alter punctuation, fix typos, or stitch non-adjacent sentences together with "...".
    - For "unclear" findings, also copy the specific vague word or phrase verbatim into "vaguePhrase" if applicable, and explain the exact decision needed in "clarificationNeeded".
-   - For "missing" findings, set "quote" to "" and "vaguePhrase" to "", and explain what decision is missing in "clarificationNeeded".
+   - For "missing" findings, set "quote" to "", "quotes" to [], and "vaguePhrase" to "", and explain what decision is missing in "clarificationNeeded".
 7. "confirmedSummary" must summarize ONLY confirmed facts (or be "To be confirmed" if no facts are confirmed). Never include unclear or inferred details in "confirmedSummary".
 8. "questions" should be prioritized ("high", "medium", "low") client-ready questions addressing the unclear and missing items.`;
 
@@ -63,7 +63,15 @@ const REVIEW_RESPONSE_SCHEMA: Schema = {
           quote: {
             type: Type.STRING,
             description:
-              "Exact verbatim substring copied from the client request for confirmed/unclear findings. Must be empty string '' for missing findings.",
+              "Primary exact verbatim substring copied from the client request for confirmed/unclear findings. Must be empty string '' for missing findings.",
+          },
+          quotes: {
+            type: Type.ARRAY,
+            description:
+              "Optional list of all individual verbatim supporting passages from the client request when multiple passages support one finding. Empty array [] for missing findings.",
+            items: {
+              type: Type.STRING,
+            },
           },
           vaguePhrase: {
             type: Type.STRING,

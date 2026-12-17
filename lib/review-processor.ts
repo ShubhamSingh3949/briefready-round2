@@ -1,28 +1,25 @@
 import { buildBriefFromFindings, buildChecklistFromFindings } from "./brief-builder";
+import {
+  matchEvidenceQuote,
+  matchMultipleEvidencePassages,
+} from "./evidence-matcher";
 import type { ClientQuestion, Finding, ReviewResult } from "./types";
-import type { GeminiReviewOutput } from "./validation";
+import type { GeminiFinding, GeminiReviewOutput } from "./validation";
+
+export type ProcessableReviewInput = Omit<GeminiReviewOutput, "findings"> & {
+  findings: Array<Omit<GeminiFinding, "quotes"> & { quotes?: string[] }>;
+};
 
 /**
- * Verifies that a quote occurs verbatim as an exact substring of the original request.
- * Allows trimming leading/trailing whitespace only if the trimmed string itself is an exact substring.
+ * Verifies a candidate quote against the original request using deterministic
+ * exact + whitespace-tolerant matching. Returns the matched source passage or null.
  */
 export function matchExactQuote(
   originalRequest: string,
   candidate: string | null | undefined,
 ): string | null {
-  if (!candidate) return null;
-  if (candidate.trim().length === 0) return null;
-
-  if (originalRequest.includes(candidate)) {
-    return candidate;
-  }
-
-  const trimmed = candidate.trim();
-  if (trimmed.length > 0 && originalRequest.includes(trimmed)) {
-    return trimmed;
-  }
-
-  return null;
+  const span = matchEvidenceQuote(originalRequest, candidate);
+  return span.verified ? span.matchedPassage : null;
 }
 
 const PRIORITY_ORDER: Record<ClientQuestion["priority"], number> = {
@@ -33,7 +30,7 @@ const PRIORITY_ORDER: Record<ClientQuestion["priority"], number> = {
 
 export function processGeminiReview(
   originalRequest: string,
-  rawOutput: GeminiReviewOutput,
+  rawOutput: ProcessableReviewInput,
   modelUsed: string,
 ): ReviewResult {
   const normalizedRequest = originalRequest.replace(/\r\n/g, "\n");
@@ -42,8 +39,6 @@ export function processGeminiReview(
 
   const findings: Finding[] = rawOutput.findings.map((item, idx) => {
     const id = `finding-${idx + 1}`;
-    const matchedQuote = matchExactQuote(normalizedRequest, item.quote);
-    const matchedVague = matchExactQuote(normalizedRequest, item.vaguePhrase);
 
     if (item.status === "missing") {
       return {
@@ -55,32 +50,57 @@ export function processGeminiReview(
         quote: null,
         quoteVerified: false,
         quoteVerificationNote: null,
+        evidenceSpans: [],
         vaguePhrase: null,
-        clarificationNeeded:
-          item.clarificationNeeded.trim() || item.detail,
+        clarificationNeeded: item.clarificationNeeded.trim() || item.detail,
       };
     }
 
+    const candidates = [
+      ...(item.quote ? [item.quote] : []),
+      ...(item.quotes ?? []),
+    ];
+    const evidenceSpans = matchMultipleEvidencePassages(
+      normalizedRequest,
+      candidates,
+      id,
+    );
+    const verifiedSpans = evidenceSpans.filter((s) => s.verified);
+    const unverifiedSpans = evidenceSpans.filter((s) => !s.verified);
+    const primaryPassage = verifiedSpans[0]?.matchedPassage ?? null;
+
+    const vagueSpan = matchEvidenceQuote(normalizedRequest, item.vaguePhrase);
+    const matchedVague = vagueSpan.verified ? vagueSpan.matchedPassage : null;
+
     if (item.status === "confirmed") {
-      if (matchedQuote) {
+      if (verifiedSpans.length > 0) {
+        let partialNote: string | null = null;
+        if (unverifiedSpans.length > 0) {
+          partialNote = `${unverifiedSpans.length} secondary evidence passage(s) could not be matched to the source text and remain marked Unverified.`;
+          warnings.push(
+            `Finding "${item.title}" has ${unverifiedSpans.length} unverified secondary quote(s) marked for review.`,
+          );
+        }
+
         return {
           id,
           category: item.category,
           status: "confirmed",
           title: item.title,
           detail: item.detail,
-          quote: matchedQuote,
+          quote: primaryPassage,
           quoteVerified: true,
-          quoteVerificationNote: null,
+          quoteVerificationNote: partialNote,
+          evidenceSpans,
           vaguePhrase: null,
           clarificationNeeded: null,
         };
       }
 
-      // Quote could not be verified as an exact substring: do not present as confirmed evidence.
+      // No supporting passage could be matched: do not present as confirmed evidence.
       anyConfirmedDowngraded = true;
       warnings.push(
-        `"${item.title}" was downgraded from Confirmed to Unclear because the AI-cited quote did not match the original request verbatim.`,
+        `"${item.title}" was downgraded from Confirmed to Unclear because the AI-cited quote did not match the original request.`,
       );
 
       return {
@@ -92,7 +112,8 @@ export function processGeminiReview(
         quote: null,
         quoteVerified: false,
         quoteVerificationNote:
-          "AI quote could not be verified as an exact substring of the original request; downgraded for manual review.",
+          "AI quote could not be matched to the original request (including whitespace-tolerant checks); downgraded for manual review.",
+        evidenceSpans,
         vaguePhrase: matchedVague,
         clarificationNeeded:
           item.clarificationNeeded.trim() ||
@@ -101,10 +122,10 @@ export function processGeminiReview(
     }
 
     // item.status === "unclear"
-    const hadUnverifiedQuote = Boolean(item.quote.trim()) && !matchedQuote;
-    if (hadUnverifiedQuote) {
+    const hadUnverifiedQuote = unverifiedSpans.length > 0;
+    if (hadUnverifiedQuote && verifiedSpans.length === 0) {
       warnings.push(
-        `A quote for unclear item "${item.title}" could not be verified verbatim and was omitted.`,
+        `A quote for unclear item "${item.title}" could not be matched to the source request and was marked unverified.`,
       );
     }
 
@@ -114,13 +135,17 @@ export function processGeminiReview(
       status: "unclear",
       title: item.title,
       detail: item.detail,
-      quote: matchedQuote,
-      quoteVerified: Boolean(matchedQuote),
-      quoteVerificationNote: matchedQuote
-        ? null
-        : hadUnverifiedQuote
-          ? "AI quote did not match the original request verbatim and was omitted."
-          : "No verbatim quote was verified; check the original request manually.",
+      quote: primaryPassage,
+      quoteVerified: verifiedSpans.length > 0,
+      quoteVerificationNote:
+        verifiedSpans.length > 0
+          ? unverifiedSpans.length > 0
+            ? `${unverifiedSpans.length} secondary passage(s) could not be matched and are marked Unverified.`
+            : null
+          : hadUnverifiedQuote
+            ? "AI quote did not match the original request and is marked Unverified."
+            : "No supporting quote was verified; check the original request manually.",
+      evidenceSpans,
       vaguePhrase: matchedVague,
       clarificationNeeded:
         item.clarificationNeeded.trim() ||

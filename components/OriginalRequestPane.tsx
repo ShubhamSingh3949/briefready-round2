@@ -1,33 +1,70 @@
 "use client";
 
-import { FileText, PencilLine, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  PencilLine,
+  X,
+} from "lucide-react";
 import { useEffect, useRef } from "react";
+import { buildHighlightedSegments } from "@/lib/evidence-matcher";
+import type { EvidenceSpan } from "@/lib/types";
 
 interface OriginalRequestPaneProps {
   reviewedRequest: string;
-  highlightedQuote: string | null;
+  activeFindingTitle: string | null;
+  activeSpans: EvidenceSpan[];
+  activeSpanId: string | null;
+  onSelectSpan: (spanId: string) => void;
   onClearHighlight: () => void;
   onEditRequest: () => void;
 }
 
 export function OriginalRequestPane({
   reviewedRequest,
-  highlightedQuote,
+  activeFindingTitle,
+  activeSpans,
+  activeSpanId,
+  onSelectSpan,
   onClearHighlight,
   onEditRequest,
 }: OriginalRequestPaneProps) {
-  const markRef = useRef<HTMLElement | null>(null);
+  const activeMarkRef = useRef<HTMLElement | null>(null);
+
+  const verifiedSpans = activeSpans.filter(
+    (s) => s.verified && s.start !== null && s.end !== null,
+  );
+  const resolvedActiveId =
+    activeSpanId && verifiedSpans.some((s) => s.id === activeSpanId)
+      ? activeSpanId
+      : (verifiedSpans[0]?.id ?? null);
+
+  const activeIndex = verifiedSpans.findIndex((s) => s.id === resolvedActiveId);
+  const activeSpan = activeIndex >= 0 ? verifiedSpans[activeIndex] : null;
 
   useEffect(() => {
-    if (highlightedQuote && markRef.current) {
-      markRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (resolvedActiveId && activeMarkRef.current) {
+      activeMarkRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
     }
-  }, [highlightedQuote]);
+  }, [resolvedActiveId, activeFindingTitle]);
 
-  const matchIndex =
-    highlightedQuote && highlightedQuote.length > 0
-      ? reviewedRequest.indexOf(highlightedQuote)
-      : -1;
+  const segments = buildHighlightedSegments(
+    reviewedRequest,
+    verifiedSpans,
+    resolvedActiveId,
+  );
+
+  const handleStep = (delta: -1 | 1) => {
+    if (verifiedSpans.length === 0) return;
+    const nextIdx =
+      (Math.max(0, activeIndex) + delta + verifiedSpans.length) %
+      verifiedSpans.length;
+    onSelectSpan(verifiedSpans[nextIdx].id);
+  };
 
   return (
     <section
@@ -43,16 +80,16 @@ export function OriginalRequestPane({
           >
             Original Client Request
           </h2>
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-600">
             ({reviewedRequest.length.toLocaleString()} chars)
           </span>
         </div>
         <div className="flex items-center gap-2">
-          {highlightedQuote && (
+          {verifiedSpans.length > 0 && (
             <button
               type="button"
               onClick={onClearHighlight}
-              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
             >
               <X className="w-3 h-3" aria-hidden="true" />
               Clear highlight
@@ -69,32 +106,84 @@ export function OriginalRequestPane({
         </div>
       </div>
 
-      {highlightedQuote && matchIndex === -1 && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
-          Selected quote could not be matched verbatim in the original text.
+      {activeSpan && (
+        <div
+          role="region"
+          aria-label="Active evidence passage navigation"
+          className="border-b border-amber-200 bg-amber-50/90 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="space-y-0.5">
+            <p className="font-semibold text-slate-900">
+              {activeFindingTitle
+                ? `Evidence: ${activeFindingTitle}`
+                : "Highlighted evidence"}
+            </p>
+            <p className="text-[11px] text-slate-700 font-mono">
+              Passage {activeIndex + 1} of {verifiedSpans.length} • Chars{" "}
+              {activeSpan.start}–{activeSpan.end} •{" "}
+              {activeSpan.matchType === "exact"
+                ? "Exact match"
+                : "Whitespace-normalized match"}
+            </p>
+          </div>
+          {verifiedSpans.length > 1 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleStep(-1)}
+                aria-label="Previous evidence passage"
+                className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 hover:bg-amber-100 cursor-pointer"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                Prev
+              </button>
+              <button
+                type="button"
+                onClick={() => handleStep(1)}
+                aria-label="Next evidence passage"
+                className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-white px-2 py-1 text-xs font-medium text-slate-800 hover:bg-amber-100 cursor-pointer"
+              >
+                Next
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      <div className="overflow-y-auto p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap break-words font-normal">
-        {highlightedQuote && matchIndex !== -1 ? (
-          <>
-            <span>{reviewedRequest.slice(0, matchIndex)}</span>
+      <div
+        tabIndex={0}
+        aria-label="Complete original client request text"
+        className="overflow-y-auto p-4 text-sm leading-relaxed text-slate-800 whitespace-pre-wrap break-words font-normal"
+      >
+        {segments.map((seg, idx) => {
+          if (!seg.highlighted) {
+            return <span key={`${seg.start}-${idx}`}>{seg.text}</span>;
+          }
+          const isActiveMark =
+            seg.active &&
+            activeSpan &&
+            seg.start >= (activeSpan.start ?? -1) &&
+            seg.end <= (activeSpan.end ?? -1) &&
+            (idx === 0 ||
+              !segments[idx - 1].active ||
+              segments[idx - 1].start < (activeSpan.start ?? 0));
+
+          return (
             <mark
-              ref={markRef}
-              className="rounded bg-amber-200 px-0.5 text-slate-950 ring-2 ring-amber-400"
+              key={`${seg.start}-${idx}`}
+              ref={isActiveMark ? activeMarkRef : undefined}
+              data-span-ids={seg.spanIds.join(",")}
+              className={`rounded px-0.5 text-slate-950 ${
+                seg.active
+                  ? "bg-amber-300 ring-2 ring-amber-600 font-medium"
+                  : "bg-amber-100 ring-1 ring-amber-300"
+              }`}
             >
-              {reviewedRequest.slice(
-                matchIndex,
-                matchIndex + highlightedQuote.length,
-              )}
+              {seg.text}
             </mark>
-            <span>
-              {reviewedRequest.slice(matchIndex + highlightedQuote.length)}
-            </span>
-          </>
-        ) : (
-          reviewedRequest
-        )}
+          );
+        })}
       </div>
     </section>
   );

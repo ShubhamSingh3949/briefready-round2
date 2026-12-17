@@ -33,6 +33,7 @@ export const GeminiFindingSchema = z.object({
   title: z.string().trim().min(1).max(200),
   detail: z.string().trim().min(1).max(1000),
   quote: z.string().max(1500).optional().default(""),
+  quotes: z.array(z.string().max(1500)).max(5).optional().default([]),
   vaguePhrase: z.string().max(250).optional().default(""),
   clarificationNeeded: z.string().max(600).optional().default(""),
 });
