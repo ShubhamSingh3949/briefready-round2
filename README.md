@@ -44,7 +44,7 @@ BriefReady turns ambiguity into explicit decisions through four design guarantee
 
 - **Framework & Language:** Next.js `16.5.1` (App Router), React `19.3.1`, TypeScript `^5`
 - **Styling & Icons:** Tailwind CSS `4.3.3`, `lucide-react` `1.89.0`
-- **AI & Schema Validation:** `@google/genai` `3.9.0` (`gemini-3.8-flash` default via `GEMINI_MODEL`), Zod `4.6.7`
+- **AI & Schema Validation:** `@google/genai` `3.9.0` (`gemini-3.8-flash` primary via `GEMINI_MODEL`, tested fallback `gemini-3.1-flash-lite` via `GEMINI_FALLBACK_MODEL`), Zod `4.6.7`
 - **Client-Side Export:** `jspdf` (`.pdf`), `docx` (`.docx`), native UTF-8 Markdown (`.md`), `@media print`
 - **Testing & Accessibility:** `tsx` (`node:test`), `@playwright/test`, `@axe-core/playwright`
 - **Hosting:** Vercel Hobby tier (Node.js serverless route handler)
@@ -118,10 +118,12 @@ Edit `.env.local` (gitignored via `.gitignore`; never commit secrets):
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-3.8-flash
+GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite
 ```
 
 - `GEMINI_API_KEY` *(required)*: Google Gemini API key used only by `app/api/review/route.ts`.
-- `GEMINI_MODEL` *(optional)*: Defaults to `gemini-3.8-flash`. Set to another available Flash model (such as `gemini-3.5-flash` or `gemini-3.5-flash-lite`) if needed for your key.
+- `GEMINI_MODEL` *(optional)*: Primary model; defaults to `gemini-3.8-flash`.
+- `GEMINI_FALLBACK_MODEL` *(optional)*: Tested fast fallback (`gemini-3.1-flash-lite` by default) used only if the primary model hits quota (`429`), high demand (`503`), or exceeds its `22s` latency budget. Set to `none` to disable fallback.
 
 ## 13. Local Development & Production Build
 
@@ -166,7 +168,7 @@ npm run test:e2e
 
 - **Strict character-sequence matching:** While whitespace runs (`spaces`, `\t`, `\r`, `\n`) are normalized, paraphrased wording or punctuation edits in a quote will not match and will flag the finding for manual review.
 - **Session-only browser state:** Refreshing or closing the browser tab clears the current draft.
-- **Model latency:** Live `gemini-3.8-flash` structured extraction typically takes ~15–60 seconds depending on API load (the client enforces a 120-second timeout with retry support).
+- **Model latency & fallback:** Structured extraction uses `ThinkingLevel.LOW`, compact schemas, and real NDJSON progress streaming (`application/x-ndjson`) with a `22s` primary attempt budget on `gemini-3.8-flash` and automatic fallback to `gemini-3.1-flash-lite` (~3.5–5.5s end-to-end when primary quota/latency limits hit). Client requests enforce a `65s` guard with preserved text and one-click retry.
 
 ## 17. Future Roadmap
 
